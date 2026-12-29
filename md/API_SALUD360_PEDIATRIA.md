@@ -406,7 +406,7 @@ de numeración). Las de numeración solo vuelven un valor si nadie lo cambió de
 
 1. Fuera del horario de atención o con aviso previo a los médicos. Después de la subida completa (los cuatro pasos).
 2. Una copia de las dos tablas antes de empezar (no en `storage/`, por los dueños de archivos):
-   `mysqldump ... u895805914_hcpediatrica antecedentes_personales antecedentes_familiares internaciones > ~/antes_011.sql`
+   `mysqldump ... <la base de producción> antecedentes_personales antecedentes_familiares internaciones > ~/antes_011.sql`
    y las sumas: `CHECKSUM TABLE antecedentes_personales, antecedentes_familiares, internaciones;`.
 3. **Simular** y revisar la lista con el usuario:
    `php artisan salud360:reparar-numeracion-antecedentes` y

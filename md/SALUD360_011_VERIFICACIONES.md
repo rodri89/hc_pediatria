@@ -70,7 +70,7 @@ producción difiere de la copia local, avisar antes de T2: cambia cómo se calcu
 
 | | Copia local | Producción |
 |---|---|---|
-| Servidor | MySQL 5.7.39 | **MariaDB 12.3.4** (`12.3.4-MariaDB-log`), base `u895805914_hcpediatrica` |
+| Servidor | MySQL 5.7.39 | **MariaDB 12.3.4** (`12.3.4-MariaDB-log`), la base de producción |
 | `sql_mode` | estricto (`STRICT_TRANS_TABLES`, ...) | **sin modo estricto**: `NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION` |
 | Motor de las 5 tablas | InnoDB `utf8mb4_unicode_ci` | InnoDB `utf8mb4_unicode_ci` |
 | Columnas de texto de la §1 | `text NOT NULL` utf8mb4, 65535 | `text NOT NULL` utf8mb4, 65535 (las mismas: 14 `*_detalle` y `nota` de familiares, `enfermedad_actual` y 5 `*_detalle` de personales, 4 de internaciones) |

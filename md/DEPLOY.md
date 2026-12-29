@@ -16,9 +16,9 @@ Cada push a `main` dispara el workflow `.github/workflows/deploy.yml` (pestaña 
 ## Estructura del servidor (Hostinger)
 
 ```
-/home/u{usuario}/domains/hclinicadigital.com/
+/home/u{usuario}/domains/hclinicadigital.com/public_html/pediatria/
 ├── HCDPediatria/    ← Laravel (app, config, routes, resources, vendor, storage, .env)
-└── public_html/     ← raíz web: index.php (→ ../HCDPediatria), css, js, images, etc.
+└── public/          ← raíz web: index.php, css, js, images, etc.
 ```
 
 También se puede volver a desplegar a mano: Actions → "Deploy a producción" → **Run workflow**.
@@ -59,13 +59,13 @@ ls /opt/alt/php74/usr/bin/php 2>/dev/null
 command -v composer
 ```
 
-Una vez conectado, ejecutar `pwd` y anotar el camino base, luego:
+Una vez conectado, ejecutar:
 
 ```bash
-# Supongamos que pwd da: /home/u895805914
-ls -la domains/hclinicadigital.com/   # ahí deben estar HCDPediatria/ y public_html/
-test -f domains/hclinicadigital.com/HCDPediatria/artisan && echo "Laravel OK"
-test -f domains/hclinicadigital.com/public_html/index.php && echo "public_html OK"
+# Supongamos: /home/u895805914
+ls -la domains/hclinicadigital.com/public_html/pediatria/
+test -f domains/hclinicadigital.com/public_html/pediatria/HCDPediatria/artisan && echo "Laravel OK"
+test -f domains/hclinicadigital.com/public_html/pediatria/public/index.php && echo "public OK"
 ```
 
 ### 3. Secretos en GitHub
@@ -78,8 +78,8 @@ Repo → Settings → **Environments** → crear `production` → *Environment s
 | `SSH_HOST` | IP del servidor (ej: `195.179.239.54`) |
 | `SSH_PORT` | `65002` (o el que te dé Hostinger) |
 | `SSH_USER` | usuario (ej: `u895805914`) |
-| `DEPLOY_PATH` | `/home/{usuario}/domains/hclinicadigital.com/HCDPediatria` |
-| `PUBLIC_PATH` | `/home/{usuario}/domains/hclinicadigital.com/public_html` |
+| `DEPLOY_PATH` | `/home/{usuario}/domains/hclinicadigital.com/public_html/pediatria/HCDPediatria` |
+| `PUBLIC_PATH` | `/home/{usuario}/domains/hclinicadigital.com/public_html/pediatria/public` |
 | `PHP_BIN` | opcional: `/opt/alt/php74/usr/bin/php` (hoy `php` ya es 7.4.33; fijarlo evita sorpresas si Hostinger cambia el default) |
 | `SITE_URL` | opcional: por defecto `https://pediatria.hclinicadigital.com` |
 

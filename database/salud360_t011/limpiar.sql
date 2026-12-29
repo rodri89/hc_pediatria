@@ -8,9 +8,11 @@ SET NAMES utf8mb4;
 START TRANSACTION;
 -- Lo de `cargar_http.sql`: sesión de prueba, cartera y médicos sintéticos.
 DELETE FROM salud360_token_cache    WHERE user_id BETWEEN 900000 AND 900999;
+DELETE FROM medico_licencias        WHERE id BETWEEN 900000 AND 900999 OR medico_user_id BETWEEN 900000 AND 900999;
 DELETE FROM medico_pacientes        WHERE id BETWEEN 900000 AND 900999 OR medico_user_id BETWEEN 900000 AND 900999;
 DELETE FROM users                   WHERE id BETWEEN 900000 AND 900999;
 DELETE FROM usuario_tipo            WHERE id = 2 AND tipo = 'Médico (prueba T011)';
+DELETE FROM usuario_tipo            WHERE id = 1 AND tipo = 'Administrador (prueba licencias)';
 DELETE FROM internaciones           WHERE id BETWEEN 900000 AND 900999 OR paciente_id BETWEEN 900000 AND 900999;
 DELETE FROM antecedentes_familiares WHERE id BETWEEN 900000 AND 900999 OR paciente_id BETWEEN 900000 AND 900999;
 DELETE FROM antecedentes_personales WHERE id BETWEEN 900000 AND 900999 OR paciente_id BETWEEN 900000 AND 900999;

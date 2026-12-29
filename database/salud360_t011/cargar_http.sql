@@ -22,6 +22,11 @@ INSERT INTO medico_pacientes (id, medico_user_id, paciente_id, activo, created_a
   (900703, 900900, 900003, 1, NOW(), NOW()),
   (900704, 900901, 900001, 1, NOW(), NOW());
 
+-- Desde la spec 008 de Salud 360 la API exige la licencia vigente (sin fila no entra): una por médico, a un año.
+INSERT INTO medico_licencias (id, medico_user_id, fecha_aviso_expiracion, fecha_expiracion_licencia, importe, activo, created_at, updated_at) VALUES
+  (900901, 900900, CURDATE() + INTERVAL 335 DAY, CURDATE() + INTERVAL 365 DAY, '0', 1, NOW(), NOW()),
+  (900902, 900901, CURDATE() + INTERVAL 335 DAY, CURDATE() + INTERVAL 365 DAY, '0', 1, NOW(), NOW());
+
 INSERT INTO salud360_token_cache (token_hash, user_id, medico_id_tobb, perfil_json, expira_en, ultimo_uso_en, created_at, updated_at)
   VALUES (SHA2(@token, 256), 900900, 900900, '{"rol":"medico","medico":{"id":900900}}', NOW() + INTERVAL 2 HOUR, NOW(), NOW(), NOW());
 

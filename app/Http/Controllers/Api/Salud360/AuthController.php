@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Salud360;
 
+use App\Services\Salud360\LicenciaApiReglas;
 use Illuminate\Http\Request;
 
 /**
@@ -13,10 +14,15 @@ use Illuminate\Http\Request;
  */
 class AuthController extends Salud360Controller
 {
-    /** GET auth/perfil */
+    /**
+     * GET auth/perfil. Spec 004 de Salud 360: `licencia` del médico que entró (`vence`, `aviso_desde`, `por_vencer`), para que la
+     * app le avise antes de que venza; null para el administrador. Con la licencia vencida o sin fila no se llega acá: el
+     * middleware responde `403 licencia_vencida`.
+     */
     public function perfil(Request $request)
     {
         $user = $this->medico($request);
+        $licencia = $request->attributes->get('salud360_licencia');
         $perfilTobb = $request->attributes->get('salud360_perfil');
         $medicoTobb = is_array($perfilTobb) && isset($perfilTobb['medico']) ? $perfilTobb['medico'] : null;
 
@@ -36,6 +42,7 @@ class AuthController extends Salud360Controller
                     'medico_id' => isset($medicoTobb['id']) ? (int) $medicoTobb['id'] : 0,
                     'historias_clinicas' => isset($medicoTobb['historias_clinicas']) ? $medicoTobb['historias_clinicas'] : [],
                 ],
+                'licencia' => is_array($licencia) ? LicenciaApiReglas::paraElPerfil($licencia) : null,
             ],
         ]);
     }

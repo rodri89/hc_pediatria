@@ -1,5 +1,3 @@
-| `app/Http/Controllers/Api/Salud360/*` | `Auth`, `Paciente`, `Consulta`, `Foto` || `app/Services/Salud360/RegistrosService.php` | Las cuatro listas: exámenes complementarios, interconsultas, screenings e internaciones |
-| `app/Services/Salud360/FotosService.php` | Las galerías de fotos y archivos adjuntos |
 # API Salud 360 — Historia clínica de pediatría
 
 API REST que consume la app **Salud 360** para leer y escribir **la misma base que la web de pediatría**.
@@ -17,7 +15,7 @@ La app inicia sesión en turnosonlinebb y manda ese mismo token; acá se valida 
 
 Token en `Authorization: Bearer <token>` o, si el hosting descarta ese encabezado, `X-Salud360-Token`.
 
-Para que un médico entre hacen falta **dos cosas independientes**, y cada una falla con su propio código:
+Para que un médico entre hacen falta **tres cosas independientes**, y cada una falla con su propio código:
 
 | HTTP | `codigo` | Qué falta |
 |---|---|---|
@@ -25,7 +23,8 @@ Para que un médico entre hacen falta **dos cosas independientes**, y cada una f
 | 401 | `token` | turnosonlinebb rechazó el token (sesión vencida) |
 | 403 | `hc_no_habilitada` | El administrador no le habilitó `pediatria` en turnosonlinebb (`salud360_medico_hc`) |
 | 403 | `medico_no_vinculado` | Falta cargar `users.medico_id_tobb` en pediatría. Devuelve el número esperado |
-| 403 | `sin_permiso` | El usuario no es médico (por ahora solo médicos) |
+| 403 | `licencia_vencida` | Su licencia de pediatría está vencida, desactivada o no tiene ninguna (ver «Licencia del médico») |
+| 403 | `sin_permiso` | No es médico ni administrador (las secretarias, en una fase posterior), o es el administrador en una ruta clínica |
 | 503 | `tobb_caido` | No se pudo validar y no hay sesión en caché utilizable |
 
 Cada rechazo por falta de vínculo deja una fila en `salud360_vinculos_pendientes`: es la lista de trabajo
@@ -47,9 +46,10 @@ del administrador, en vez de un fallo mudo.
 | `app/Services/Salud360/AntecedentesService.php` | Lee y escribe antecedentes personales y familiares con bloqueo por paciente (spec 011) |
 | `app/Services/Salud360/VersionAntecedentes.php` | Marca de versión de los antecedentes nuevos: **el último archivo que se sube** (spec 011) |
 | `app/Services/Salud360/FotosService.php` | Las galerías de fotos y archivos adjuntos |
+| `app/Services/Salud360/LicenciaApiReglas.php` | Licencia del médico (spec 008): la decisión de la web, el perfil, el rechazo y el panel del administrador |
 | `app/Http/Middleware/Salud360Api.php` | Autenticación (alias `salud360`) |
 | `app/Http/Middleware/Salud360Cors.php` | CORS global, contesta el preflight |
-| `app/Http/Controllers/Api/Salud360/*` | `Auth`, `Paciente`, `Consulta`, `Foto` |
+| `app/Http/Controllers/Api/Salud360/*` | `Auth`, `Paciente`, `Consulta`, `Foto`, `Licencia` |
 | `config/salud360.php` | URL de turnos, caché, gracia, autoprovisión |
 
 Las tablas `salud360_token_cache`, `salud360_vinculos_pendientes` y la columna `pacientes.paciente_id_tobb`
@@ -65,7 +65,14 @@ Las tablas `salud360_token_cache`, `salud360_vinculos_pendientes` y la columna `
 
 | Método | Ruta | Devuelve |
 |---|---|---|
-| GET | `auth/perfil` | usuario local, rol, `medico_id_tobb` y lo que informa turnosonlinebb |
+| GET | `auth/perfil` | usuario local, rol, `medico_id_tobb`, lo que informa turnosonlinebb y `licencia` (null para el administrador) |
+
+### Licencias (solo el administrador)
+
+| Método | Ruta | Devuelve |
+|---|---|---|
+| GET | `licencias` | `licencias`, `medicos_sin_licencia` y `medicos_duplicados` |
+| PUT | `licencias/{medicoIdTobb}` | `{ vence, aviso_desde, importe, activo }` → `licencia` como quedó |
 
 ### Pacientes
 
@@ -475,6 +482,57 @@ bloque sigue como hoy). Los tres archivos: `DesarrolloReglas.php` (nuevo), `Secc
    es la caché de la sesión en `salud360_token_cache`, como en cualquier pedido.
 4. Si la consulta responde sin el bloque, buscar en `storage/logs/laravel.log` el renglón
    `salud360: no se pudo leer el desarrollo madurativo del paciente`.
+
+## Licencia del médico (spec 004 y 008 de Salud 360)
+
+La API decide con la **misma regla que la web** (`LicenciaApiReglas` delega en `App\Services\Licencia\LicenciaWebReglas`, y
+el acceso pasa por `LicenciaDelMedico::revisar`), así la web y la app nunca deciden distinto:
+
+- manda la fila de `medico_licencias` de **menor id**; «hoy» es la fecha de Argentina;
+- **sin fila** o **inactiva** (`activo = 0`) = vencida, también dentro de la ventana de aviso (RF-15);
+- vence antes de hoy = vencida, y la fila queda marcada inactiva (como hace la web al ingresar);
+- entre `fecha_aviso_expiracion` y el vencimiento = por vencer (entra, con aviso); si no, vigente.
+
+Se mira en los tres caminos de `TobbAuthService`: al validar contra turnos, con la sesión en caché (si la licencia vence con
+la sesión abierta, deja de entrar) y en la ventana de gracia con turnos caído.
+
+**Rechazo**: `403 licencia_vencida` con `licencia: {vence, vencida: true}`, o `licencia: null` si no tiene ninguna fila (la
+app lo distingue).
+
+**`auth/perfil`** suma `licencia` (spec 004): `{vence, aviso_desde, por_vencer}` para el médico que entró; `null` para el
+administrador.
+
+**El administrador** de turnos entra siempre (no tiene licencia) y se resuelve al primer usuario administrador activo de
+pediatría, pero **solo** para `auth/perfil` y `licencias`: en las rutas clínicas recibe `403 sin_permiso` (crearía pacientes
+y consultas a su nombre).
+
+**`GET licencias`**: una por médico vinculado (usuario médico activo con `medico_id_tobb > 0`), con la forma que lee la app
+(`HcLicenciaRemota`: `medico_id_tobb`, `vence`, `aviso_desde`, `importe`, `activo`, `vencida`, `por_vencer`) más `filas`.
+Aparte, `medicos_sin_licencia` y `medicos_duplicados` (número de turnos en más de un usuario: ni se informa ni se guarda).
+Leer no escribe nada.
+
+**`PUT licencias/{medicoIdTobb}`**: edita la fila que manda o crea una si no tiene, **nunca una segunda** (con bloqueo de las
+filas del médico). Renovar —vencimiento posterior a hoy y distinto del anterior— **la deja activa** aunque llegue
+`activo: 0` (RF-30), salvo que estuviera activa y llegue `activo: 0` (desactivar a mano). Errores: `403 sin_permiso` (no es el
+administrador), `422 datos_invalidos`, `404 medico_no_vinculado`, `409 medico_duplicado`.
+
+Pruebas: `tests/Unit/LicenciaApiReglasTest.php` y, por HTTP contra la base descartable,
+`database/salud360_t011/probar_licencias.php cache|gracia` (crea y borra sus médicos, licencias y sesiones; entre corridas
+esperar un minuto por el límite de 60 pedidos por minuto). Desde este cambio `cargar_http.sql` le da licencia vigente a los
+médicos de prueba.
+
+**Cuántos quedan afuera**: `database/salud360/conteo_licencias.sql` (solo lectura, solo conteos, sin datos personales) se
+puede correr en producción antes de publicar.
+
+### Despliegue y cómo verificar en producción (solo lectura)
+
+Push de `main` (GitHub Actions). Archivos: `LicenciaApiReglas.php` y `LicenciaController.php` (nuevos), `TobbAuthService.php`,
+`Salud360Api.php`, `AuthController.php` y `routes/api.php`. Al publicar, **los médicos con la licencia vencida o sin fila dejan
+de entrar desde la app** (como ya pasa en la web): correr antes el conteo y avisar.
+
+1. Sin token: `GET /api/salud360/licencias` → `401 sin_token` (antes daba 404: la ruta ya existe).
+2. Con la sesión de la app de un médico vigente: `auth/perfil` trae `licencia` con su fecha; `GET licencias` → `403 sin_permiso`.
+3. Con la del administrador: el panel de licencias de la app lista los médicos de pediatría.
 
 ## Configuración
 

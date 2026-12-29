@@ -2,6 +2,8 @@
 
 namespace App\Services\Salud360;
 
+use App\Services\Licencia\LicenciaDelMedico;
+
 use App\User;
 use Carbon\Carbon;
 use GuzzleHttp\Client;
@@ -34,6 +36,7 @@ class TobbAuthService
     const RECHAZO_HC_NO_HABILITADA = 'hc_no_habilitada';
     const RECHAZO_MEDICO_NO_VINCULADO = 'medico_no_vinculado';
     const RECHAZO_TOBB_CAIDO = 'tobb_caido';
+    const RECHAZO_LICENCIA_VENCIDA = 'licencia_vencida';
 
     /** Motivo del último rechazo, para que el middleware arme la respuesta. */
     private $motivo = null;
@@ -43,6 +46,17 @@ class TobbAuthService
 
     /** Perfil de turnosonlinebb de la última validación exitosa. */
     private $perfil = null;
+
+    /**
+     * Decisión de la licencia del médico de la última validación aceptada (regla de la web, spec 008 de Salud 360), para
+     * `auth/perfil`; null para el administrador, que no tiene licencia.
+     */
+    private $licencia = null;
+
+    public function licencia()
+    {
+        return $this->licencia;
+    }
 
     public function motivo()
     {
@@ -82,6 +96,7 @@ class TobbAuthService
         $this->motivo = null;
         $this->extra = [];
         $this->perfil = null;
+        $this->licencia = null;
 
         if (!is_string($plano) || $plano === '') {
             $this->motivo = self::RECHAZO_TOKEN;
@@ -94,7 +109,9 @@ class TobbAuthService
         // 1) Sesión validada hace poco: se reutiliza sin molestar a turnosonlinebb.
         if ($fila !== null && Carbon::parse($fila->expira_en)->isFuture()) {
             $this->perfil = json_decode($fila->perfil_json, true);
-            return $this->usuarioLocal((int) $fila->medico_id_tobb);
+            // La licencia se mira también acá y no solo al validar contra turnos: si vence mientras la sesión sigue en caché,
+            // el médico deja de entrar igual.
+            return $this->conLicencia($this->usuarioDeLaSesion($fila));
         }
 
         // 2) Se le pregunta a turnosonlinebb.
@@ -110,7 +127,18 @@ class TobbAuthService
     {
         $this->perfil = $perfil;
         $rol = isset($perfil['rol']) ? $perfil['rol'] : '';
-        // Fase 1: solo médicos. Las secretarias entran en una fase posterior.
+        // El administrador entra siempre (para el panel de licencias de la app): no atiende pacientes ni tiene licencia. Se lo
+        // resuelve al usuario administrador de pediatría.
+        if ($rol === 'admin') {
+            $admin = $this->usuarioAdministrador();
+            if ($admin === null) {
+                $this->motivo = self::RECHAZO_SIN_PERMISO;
+                return null;
+            }
+            $this->guardarEnCache($hash, $admin->id, 0, $perfil);
+            return $admin;
+        }
+        // Los médicos, con su historia clínica habilitada y su licencia vigente. Las secretarias, en una fase posterior.
         if ($rol !== 'medico' || !isset($perfil['medico']) || !is_array($perfil['medico'])) {
             $this->motivo = self::RECHAZO_SIN_PERMISO;
             return null;
@@ -130,8 +158,59 @@ class TobbAuthService
             $this->extra = ['medico_id_tobb' => $medicoIdTobb];
             return null;
         }
+        if ($this->conLicencia($user) === null) {
+            return null;
+        }
         $this->guardarEnCache($hash, $user->id, $medicoIdTobb, $perfil);
         return $user;
+    }
+
+    /**
+     * Spec 008 de Salud 360 (RF-15, RF-28): el médico entra solo con la licencia vigente o por vencer, con la **misma** regla
+     * que la web ([LicenciaDelMedico::revisar]: la fila de menor id, «hoy» en Argentina, sin fila o inactiva = vencida, y la
+     * que venció por fecha queda marcada inactiva). Rechazada, el motivo es `licencia_vencida` con la fecha o `licencia: null`
+     * si no tiene ninguna fila. El administrador no tiene licencia y pasa de largo.
+     */
+    private function conLicencia($user)
+    {
+        if ($user === null || (int) $user->usuario_tipo !== LicenciaApiReglas::TIPO_MEDICO) {
+            return $user;
+        }
+        $decision = LicenciaDelMedico::revisar($user->id);
+        if (!LicenciaApiReglas::dejaPasar($decision)) {
+            $this->motivo = self::RECHAZO_LICENCIA_VENCIDA;
+            $this->extra = ['licencia' => LicenciaApiReglas::paraElRechazo($decision)];
+            return null;
+        }
+        $this->licencia = $decision;
+        return $user;
+    }
+
+    /**
+     * El usuario de una sesión en caché, por el usuario guardado y no por el número de médico (el administrador no tiene).
+     * Tiene que seguir activo y ser lo mismo que cuando se guardó: un médico con ese número de turnos, o el administrador si
+     * la sesión es de administrador.
+     */
+    private function usuarioDeLaSesion($fila)
+    {
+        $user = User::where('id', (int) $fila->user_id)->where('activo', 1)->first();
+        if ($user === null) {
+            return null;
+        }
+        $rol = is_array($this->perfil) && isset($this->perfil['rol']) ? $this->perfil['rol'] : '';
+        if ((int) $user->usuario_tipo === LicenciaApiReglas::TIPO_ADMIN) {
+            return $rol === 'admin' ? $user : null;
+        }
+        if ((int) $user->usuario_tipo === LicenciaApiReglas::TIPO_MEDICO && (int) $user->medico_id_tobb === (int) $fila->medico_id_tobb && (int) $fila->medico_id_tobb > 0) {
+            return $user;
+        }
+        return null;
+    }
+
+    /** El usuario administrador de pediatría, al que se resuelve el administrador de turnos. */
+    private function usuarioAdministrador()
+    {
+        return User::where('usuario_tipo', LicenciaApiReglas::TIPO_ADMIN)->where('activo', 1)->orderBy('id')->first();
     }
 
     /**
@@ -144,9 +223,10 @@ class TobbAuthService
         if ($fila !== null && $gracia > 0 && Carbon::parse($fila->expira_en)->addHours($gracia)->isFuture()) {
             Log::warning('salud360: turnosonlinebb no responde, se acepta la sesión en caché del médico ' . $fila->medico_id_tobb);
             $this->perfil = json_decode($fila->perfil_json, true);
-            $user = $this->usuarioLocal((int) $fila->medico_id_tobb);
+            $user = $this->usuarioDeLaSesion($fila);
             if ($user !== null) {
-                return $user;
+                // También con turnos caído: la licencia vencida no deja pasar.
+                return $this->conLicencia($user);
             }
         }
         $this->motivo = $this->motivo ?: self::RECHAZO_TOBB_CAIDO;

@@ -42,6 +42,10 @@ del administrador, en vez de un fallo mudo.
 | `app/Services/Salud360/PacienteVinculoService.php` | Decide a qué paciente de pediatría corresponde el de la app |
 | `app/Services/Salud360/SeccionesService.php` | Traduce el modelo genérico de la app a las tablas de pediatría |
 | `app/Services/Salud360/RegistrosService.php` | Las cuatro listas: exámenes complementarios, interconsultas, screenings e internaciones |
+| `app/Services/Salud360/ColumnasLegacy.php` | Relleno de altas en tablas viejas y tope de cada columna de texto |
+| `app/Services/Salud360/AntecedentesReglas.php` | Reglas puras de antecedentes (spec 011): formatos, numeración, copia de fichas, topes |
+| `app/Services/Salud360/AntecedentesService.php` | Lee y escribe antecedentes personales y familiares con bloqueo por paciente (spec 011) |
+| `app/Services/Salud360/VersionAntecedentes.php` | Marca de versión de los antecedentes nuevos: **el último archivo que se sube** (spec 011) |
 | `app/Services/Salud360/FotosService.php` | Las galerías de fotos y archivos adjuntos |
 | `app/Http/Middleware/Salud360Api.php` | Autenticación (alias `salud360`) |
 | `app/Http/Middleware/Salud360Cors.php` | CORS global, contesta el preflight |
@@ -97,7 +101,8 @@ padre, madre, sexo y hermanos que turnos no conoce.
 | GET | `consultas/{id}` | |
 | PUT | `consultas/{id}/secciones` | `secciones: { "<id>": {"<campo>": "<valor>"} }` |
 | PUT | `consultas/{id}/examen` | `examen_fisico: {...}` |
-| PUT | `consultas/{id}/registros` | `registros: [ {ref, tipo, [id], [fecha], campos, [borrado]} ]` |
+| PUT | `consultas/{id}/registros` | `registros: [ {ref, tipo, [id], [fecha], campos, [borrado], [item_id]} ]` |
+| PUT | `consultas/{id}/antecedentes` | formato nuevo de antecedentes (spec 011, ver «Antecedentes») |
 | POST | `consultas/{id}/cerrar` | `[fecha]`, `[edad_mostrar]` |
 | POST | `consultas/{id}/reabrir` | |
 | DELETE | `consultas/{id}` | baja lógica |
@@ -226,12 +231,194 @@ Cuatro cosas para entenderlas:
   `establecerActivo` de la web. Sin esa vuelta la web no los vuelve a mostrar nunca.
 - **`numero`** es la posición dentro del paciente, la que mueven los botones "anterior" y "siguiente"
   de la web. La asigna la API al crear y no se toca más.
-- **La internación cuelga de la ficha de antecedentes personales** de la consulta por clave foránea,
-  porque en la web se la carga desde ahí. Si no existe, la API la crea vacía.
+- **La internación cuelga del ítem de antecedentes personales** por clave foránea, porque en la web se la
+  carga desde ahí (spec 011): con `item_id`, de ese ítem si es de esa consulta y ese paciente (si no, la fila
+  sale en `no_guardados`); sin `item_id` (la app instalada), del ítem de la consulta, y si no tiene, se crea con
+  número (nunca en 0). Se numera dentro del ítem y lo marca «Internaciones: Sí». Un texto que no entra en su
+  columna deja la fila sin guardar (`no_guardados`).
 
 **Examen físico**: `peso`, `talla`, `imc` y sus percentilos, `perimetro_cefalico` → `pc`,
 `tension_arterial` → `ta`, `ipd` y `nota`. Frecuencia cardíaca, temperatura, saturación y circunferencia
 abdominal no existen en pediatría y se ignoran sin pérdida: la app no los muestra para esta especialidad.
+
+## Antecedentes personales y familiares (spec 011)
+
+Spec y plan en el repo de Salud 360 (`specs/011-pediatria-antecedentes-como-la-web/`); verificaciones y pruebas en
+`md/SALUD360_011_VERIFICACIONES.md`. En la web, los **personales** son una lista de ítems por paciente (una fila de
+`antecedentes_personales` por consulta, numerada, con anterior/siguiente) y los **familiares** muestran la ficha
+vigente (`activo = 1`, mayor id, sin mirar la consulta). La app nueva los trata igual.
+
+### Marca de versión
+
+`version_antecedentes: 2` sale en `GET consultas/{id}`, `PUT consultas/{id}/secciones` y
+`PUT consultas/{id}/antecedentes` **solo si** existe `VersionAntecedentes.php` y están todas las piezas de las que
+depende (`VersionAntecedentes::faltantes()`: servicios, controlador y la ruta nueva). Sin eso el servidor es «viejo»:
+sin marca, sin bloque `antecedentes`, sin `item_id` en las internaciones, y el endpoint nuevo responde
+`503 antecedentes_no_disponibles` (o 404 si todavía no se subió la ruta) **sin escribir nada**. La app nueva deja los
+antecedentes de pediatría solo para leer con un servidor viejo (RF-56).
+
+### Escritura: `PUT consultas/{id}/antecedentes`
+
+```json
+{
+  "personales": { "ref": "<id local del ítem>",
+                  "campos": { "alergias": {"estado": "si", "detalle": "texto"},
+                              "internaciones": {"estado": "no"},
+                              "enfermedad_actual": {"texto": "texto"} } },
+  "familiares": { "campos": { "hta": {"estado": "sin_cargar"} },
+                  "nota": {"texto": "texto"} }
+}
+```
+
+- Las dos partes son opcionales. Una clave presente es algo que el médico tocó; ausente, no se toca.
+- `estado`: `si` (1), `no` (0) o `sin_cargar` (2). `no` y `sin_cargar` **vacían el detalle** de esa casilla.
+- `detalle` o `texto` presente con `""` es un vaciado a propósito.
+- Casillas de personales: `alergias`, `qx`, `traumatismos`, `transfusiones`, `otro` (con detalle), `internaciones`
+  (sin detalle) y `enfermedad_actual` (texto). De familiares: `hta`, `dbt`, `asma`, `alergia`, `enf_cv`,
+  `muerte_subita`, `enf_celiaca`, `enf_tiroideas`, `enf_neurologicas`, `convulsion_febril`, `enf_psiquiatrica`, `enf_oh`,
+  `tabaquismo`, `otro` (con detalle) y la `nota`.
+- **Ítem de personales:** cada consulta tiene como máximo uno. Si ya existe se actualiza (y si estaba en 0 se le pone
+  número); si no, se crea con el número del «Nuevo» de la web (ítems `activo = 1` con consulta `activo = 1`, más 1) y
+  lo no recibido «sin cargar». Un cuerpo sin datos no crea un ítem vacío.
+- **Ficha de familiares:** sin ficha propia, se crea como **copia de la vigente** con lo recibido encima (sin vigente,
+  lo recibido y el resto «sin cargar»); con ficha propia vigente, solo lo recibido; con ficha propia **no vigente**, solo
+  lo recibido ahí, sin tocar la vigente, y responde `vigente: false`.
+- Escribe también en una consulta propia **ya cerrada** (los antecedentes pueden llegar después del cierre).
+- Todo en una transacción con un bloqueo por paciente (`GET_LOCK('salud360_ant_<paciente>', 10)`); si no se obtiene en
+  10 s, `503 antecedentes_ocupados` sin escribir (la app reintenta).
+- **Textos:** nunca se recortan. Lo que no entra en su columna (`text` utf8mb4: 16383 caracteres) no se escribe y sale
+  en `no_guardados`. Producción no tiene modo estricto: sin esta validación MySQL/MariaDB recortaría sin avisar.
+- El cuerpo se lee crudo: los middleware globales de Laravel convertirían `""` en null y recortarían espacios.
+
+Respuesta `200`:
+
+```json
+{ "ok": true, "version_antecedentes": 2,
+  "no_guardados": ["familiares.nota", "familiares.vapeo"],
+  "personales": {"ref": "...", "id": "123", "numero": 9},
+  "familiares": {"id": "456", "vigente": true} }
+```
+
+Errores: `403 sin_permiso` / `consulta_ajena`, `404 no_encontrado`, `422 datos` (forma inválida), `503
+antecedentes_no_disponibles`, `503 antecedentes_ocupados`.
+
+### Lectura: bloque `antecedentes` de `GET consultas/{id}`
+
+```json
+"antecedentes": {
+  "version": 2,
+  "personales": [ {"id": "123", "numero": 3, "consulta_id": "88", "fecha": "2026-05-02",
+                   "de_esta_consulta": false, "campos": { ...mismo formato que la escritura, todos los campos... }} ],
+  "familiares": { "vigente": {"id": "456", "consulta_id": "90", "campos": {...}, "nota": {"texto": "..."}},
+                  "propia": null },
+  "topes": { "personales.enfermedad_actual": 16383, "personales.alergias.detalle": 16383, "familiares.nota": 16383,
+             "familiares.hta.detalle": 16383, "internacion.motivo": 16383 }
+}
+```
+
+- Ítems: los `activo = 1` con consulta `activo = 1` más el `activo = 1` de la consulta pedida (aunque esté abierta);
+  orden por número y, a igual número, por id. `fecha` es el `created_at` de su consulta.
+- `topes`: 25 claves, leídas de `information_schema` (`varchar`: el largo; `*text`: bytes / 4).
+- En `registros`, cada internación suma `item_id` (el ítem del que cuelga).
+
+### Compatibilidad con la app instalada (formato viejo)
+
+`PUT consultas/{id}/secciones` con `antecedentes_personales` / `antecedentes_familiares` en "<tilde>|<detalle>" conserva
+su significado: "1" Sí, "0" No, otra tilde «sin cargar», y **el detalle se escribe solo si trae texto** ("1|" no borra
+nada; "0|texto" guarda el No y el texto). **Nuevo:** la `nota` de familiares ("1|texto"), que se escribe solo si no está
+vacía y se lee igual en `secciones.antecedentes_familiares`. La enfermedad actual vacía tampoco se borra. Las altas usan
+las mismas reglas que el formato nuevo (número de la web, copia de la vigente, bloqueo). Lo que no entra en su columna
+no se escribe y sale en `no_guardados` (clave que aparece solo si hay algo). La app instalada ignora las claves que no
+conoce (`version_antecedentes`, `antecedentes`, `item_id`, `no_guardados`): para ella nada cambia de forma.
+
+### Subida a producción por FTP (orden obligatorio)
+
+Antes de subir: pushear la rama `salud360-api` y **comparar cada archivo con el que está en el servidor** (ya pasó que
+producción tuviera código sin commitear). Fuera del horario de atención o con aviso a los médicos. No se sube nada de
+`database/salud360_t011/`, `tests/` ni `md/` (son de prueba y documentación).
+
+1. **Servicios** (no cambian nada visible hasta el paso 4, salvo la compatibilidad de la app instalada, que empieza acá):
+   - `app/Services/Salud360/ColumnasLegacy.php`
+   - `app/Services/Salud360/AntecedentesReglas.php` (nuevo)
+   - `app/Services/Salud360/AntecedentesService.php` (nuevo)
+   - `app/Services/Salud360/SeccionesService.php`
+   - `app/Services/Salud360/RegistrosService.php`
+2. **Controlador y rutas:**
+   - `app/Http/Controllers/Api/Salud360/ConsultaController.php`
+   - `routes/api.php`
+   - Si las rutas están cacheadas (`bootstrap/cache/routes.php` existe): `php artisan route:clear` por SSH y después
+     revisar los dueños de `bootstrap/cache` (trampa conocida).
+3. **Comandos de los scripts (T8):**
+   - `app/Console/Commands/RepararNumeracionAntecedentes.php` (nuevo; crea la carpeta `app/Console/Commands/`)
+   - `app/Console/Commands/CompletarFamiliaresParciales.php` (nuevo)
+   - `app/Console/Kernel.php` ya carga esa carpeta con `$this->load(__DIR__.'/Commands')`: no hace falta tocarlo. Subirlos
+     no corre nada; los scripts se corren aparte y **solo con aprobación** (ver «Scripts de reparación»).
+4. **Último:** `app/Services/Salud360/VersionAntecedentes.php` (nuevo). Recién acá la app nueva ve el servidor
+   actualizado.
+
+Si algo sale mal antes del paso 4, la app nueva sigue viendo un servidor viejo. Para volver atrás después del paso 4,
+alcanza con borrar `VersionAntecedentes.php`: el servidor vuelve a ser «viejo» para la app nueva (la compatibilidad del
+formato viejo sigue).
+
+Lista completa, en orden: `ColumnasLegacy.php`, `AntecedentesReglas.php`, `AntecedentesService.php`,
+`SeccionesService.php`, `RegistrosService.php` (los cinco en `app/Services/Salud360/`) → `ConsultaController.php`
+(`app/Http/Controllers/Api/Salud360/`), `routes/api.php` → `RepararNumeracionAntecedentes.php`,
+`CompletarFamiliaresParciales.php` (`app/Console/Commands/`) → `VersionAntecedentes.php` (`app/Services/Salud360/`).
+
+### Cómo verificar en producción (solo lectura)
+
+Ninguna de estas comprobaciones escribe datos clínicos.
+
+1. **Después del paso 2**, la ruta existe: sin token, el middleware la rechaza antes de tocar nada.
+   ```
+   curl -s -X PUT https://pediatria.hclinicadigital.com/api/salud360/consultas/1/antecedentes
+   ```
+   `{"ok":false,...,"codigo":"sin_token"}` (401) = la ruta está; un 404 = no se subió `routes/api.php` o faltó el
+   `route:clear`.
+2. **Por SSH** (solo lectura): `php -l` de cada archivo subido y
+   `php artisan route:list --path=salud360/consultas | grep antecedentes`.
+3. **Después del paso 4**, desde la app nueva con un médico de prueba: abrir una consulta de pediatría con conexión. Si
+   el servidor está actualizado, «Antecedentes personales» muestra la lista de ítems y no el aviso de servidor viejo.
+   Equivalente por HTTP, con el token de esa sesión: `GET /api/salud360/consultas/<id de una consulta suya>` tiene que
+   traer `"version_antecedentes": 2` y el bloque `antecedentes` (es una lectura; lo único que escribe la API es la caché
+   de la sesión en `salud360_token_cache`, como en cualquier pedido).
+4. Si después del paso 4 la consulta no trae la marca, falta alguna pieza: `VersionAntecedentes::faltantes()` dice cuál
+   (por SSH: `php artisan tinker` y `App\Services\Salud360\VersionAntecedentes::faltantes()`; solo lee).
+
+### Scripts de reparación (T8)
+
+Dos comandos `artisan` para los datos que dejó la app vieja. **Simulan por defecto** (no escriben nada) e imprimen la
+reversión; escriben solo con `--aplicar`, paciente por paciente, con el mismo bloqueo por paciente que la escritura de
+la app (`salud360_ant_<paciente>`) y en una transacción, recalculando lo que hay que cambiar adentro del bloqueo. No
+tocan `updated_at`. Si un paciente está ocupado por un envío, lo saltean, lo dicen y el comando sale con código 1
+(volver a correrlo). No escriben archivos: la reversión sale por pantalla.
+
+| Comando | Qué toca |
+|---|---|
+| `php artisan salud360:reparar-numeracion-antecedentes [--aplicar] [--paciente=ID]` | `antecedentes_personales.numero` e `internaciones` de los pacientes cuyos ítems (ítem `activo = 1` con consulta `activo = 1`) no están numerados exactamente 1..N: en 0, repetidos o con huecos. Conserva los números buenos y da los libres por orden de creación; en esos pacientes marca «Internaciones: Sí» donde hay internaciones activas. Los ítems de consultas abiertas no se tocan (los numera la escritura de la app). |
+| `php artisan salud360:completar-familiares-parciales --hasta=AAAA-MM-DD [--aplicar] [--paciente=ID]` | Columnas de `antecedentes_familiares` de las fichas activas con alguna casilla en 2 creadas **antes** de `--hasta` (el día del despliegue en ese servidor): cada casilla «sin cargar» toma la de la ficha activa anterior del paciente (con su detalle si el de la parcial está vacío) y la nota vacía toma la anterior. Nunca pisa un dato. |
+
+Cómo verificar: correr de nuevo con `--aplicar` tiene que decir `Pacientes reparados: 0` / `Fichas completadas: 0`.
+Cómo volver atrás: correr las sentencias `UPDATE` de la reversión impresa al aplicar (primero la de fichas, después la
+de numeración). Las de numeración solo vuelven un valor si nadie lo cambió después (`AND numero = <nuevo>`).
+
+**En producción, por SSH y solo con aprobación del usuario:**
+
+1. Fuera del horario de atención o con aviso previo a los médicos. Después de la subida completa (los cuatro pasos).
+2. Una copia de las dos tablas antes de empezar (no en `storage/`, por los dueños de archivos):
+   `mysqldump ... u895805914_hcpediatrica antecedentes_personales antecedentes_familiares internaciones > ~/antes_011.sql`
+   y las sumas: `CHECKSUM TABLE antecedentes_personales, antecedentes_familiares, internaciones;`.
+3. **Simular** y revisar la lista con el usuario:
+   `php artisan salud360:reparar-numeracion-antecedentes` y
+   `php artisan salud360:completar-familiares-parciales --hasta=<día del despliegue>`.
+4. Con la aprobación, aplicar **guardando la salida** (ahí está la reversión):
+   `php artisan salud360:reparar-numeracion-antecedentes --aplicar | tee ~/reparar_numeracion_011.txt` y lo mismo con
+   `completar-familiares-parciales ... --aplicar | tee ~/completar_familiares_011.txt`.
+5. Verificar: una segunda corrida con `--aplicar` no cambia nada (0), y la web muestra los ítems «1/N» bien.
+6. Revisar los dueños de archivos después de usar `artisan` por SSH (trampa conocida del hosting).
+
+En la base descartable (`hc_pediatrica_t011`) se prueban con `DB_DATABASE=hc_pediatrica_t011` en la línea de comandos
+(`database/salud360_t011/probar_t8.php`); nunca contra la base real de la copia local.
 
 ## Configuración
 

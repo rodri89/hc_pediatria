@@ -40,3 +40,6 @@ yarn-error.log
 /public/img/ramiromendizabal1/
 /public/img/romina_barrios/
 /public/img/valentinaromano907/
+
+# Volcados, exportaciones y migraciones con datos reales de pacientes: nunca al repo.
+/database/aux/

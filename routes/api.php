@@ -39,6 +39,7 @@ Route::group(['prefix' => 'salud360', 'namespace' => 'Api\Salud360', 'middleware
     Route::put('consultas/{id}/secciones', 'ConsultaController@guardarSecciones');
     Route::put('consultas/{id}/examen', 'ConsultaController@guardarExamen');
     Route::put('consultas/{id}/registros', 'ConsultaController@guardarRegistros');
+    Route::put('consultas/{id}/antecedentes', 'ConsultaController@guardarAntecedentes');
     Route::post('consultas/{id}/cerrar', 'ConsultaController@cerrar');
     Route::post('consultas/{id}/reabrir', 'ConsultaController@reabrir');
 

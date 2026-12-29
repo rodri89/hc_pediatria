@@ -31,6 +31,20 @@ class SeccionesService
     /** @var int|null|false id del hito "Observacion"; false mientras no se buscó. */
     private static $idObservacion = false;
 
+    /**
+     * Secciones viejas de antecedentes => parte del formato nuevo. Se siguen leyendo con [FORMULARIOS], pero se escriben
+     * con [AntecedentesService] (spec 011, §1.5 del plan): número de la web, copia de la ficha vigente y bloqueo.
+     */
+    const ANTECEDENTES_VIEJOS = ['antecedentes_personales' => 'personales', 'antecedentes_familiares' => 'familiares'];
+
+    /** @var AntecedentesService */
+    private $antecedentes;
+
+    public function __construct(AntecedentesService $antecedentes)
+    {
+        $this->antecedentes = $antecedentes;
+    }
+
     /** Id de sección en la app => tabla en pediatría. Las de texto guardan un único campo `texto`. */
     const TABLAS_TEXTO = [
         'motivo_consulta' => 'motivo_consultas',
@@ -184,8 +198,6 @@ class SeccionesService
                 'transfusiones' => ['check', 'transfusiones', 'transfusiones_detalle'],
                 'otro' => ['check', 'otro', 'otro_detalle'],
             ],
-            // En pediatría las internaciones son una lista aparte, así que la app no manda esta casilla.
-            'opciones_sin_mapear' => ['internaciones'],
         ],
         'antecedentes_familiares' => [
             'tabla' => 'antecedentes_familiares',
@@ -205,6 +217,9 @@ class SeccionesService
                 'enf_oh' => ['check', 'enf_oh', 'enf_oh_detalle'],
                 'tabaquismo' => ['check', 'tabaquismo', 'tabaquismo_detalle'],
                 'otro' => ['check', 'otro', 'otro_detalle'],
+                // Spec 011 (A1, RF-6): la nota viaja como "1|texto"; se lee si tiene texto y se escribe solo si no está
+                // vacía (ver AntecedentesReglas::convertirFormatoViejo).
+                'nota' => ['detalle', 'nota'],
             ],
         ],
         'prenatal_obstetricos' => [
@@ -281,8 +296,15 @@ class SeccionesService
         $formularios = [];
         $guardadas = [];
         $desconocidas = [];
+
+        // Los antecedentes van primero: si otro envío tiene tomado el paciente, no se escribe nada y se reintenta.
+        $antecedentes = $this->guardarAntecedentesViejos($consultaId, $pacienteId, $secciones);
+        if ($antecedentes === null) {
+            return ['ocupado' => true];
+        }
+
         foreach ($secciones as $seccion => $campos) {
-            if (!is_array($campos)) {
+            if (!is_array($campos) || isset(self::ANTECEDENTES_VIEJOS[$seccion])) {
                 continue;
             }
             if (isset(self::TABLAS_TEXTO[$seccion])) {
@@ -300,9 +322,47 @@ class SeccionesService
         $guardadas = array_merge(
             $guardadas,
             $r['guardadas'],
-            $this->guardarFormularios($consultaId, $pacienteId, $formularios)
+            $this->guardarFormularios($consultaId, $pacienteId, $formularios),
+            $antecedentes['guardadas']
         );
-        return ['guardadas' => $guardadas, 'desconocidas' => $desconocidas];
+        $out = ['guardadas' => $guardadas, 'desconocidas' => $desconocidas];
+        // Solo se suma si hay algo: la respuesta de siempre no cambia para la app instalada.
+        if (count($antecedentes['no_guardados']) > 0) {
+            $out['no_guardados'] = $antecedentes['no_guardados'];
+        }
+        return $out;
+    }
+
+    /**
+     * El formato viejo de antecedentes, con su significado de siempre (RF-5) más la nota de familiares (A1), escrito
+     * por [AntecedentesService]. Los textos que no entran no se escriben (producción no tiene modo estricto) y se
+     * informan. Null si no se obtuvo el bloqueo del paciente.
+     */
+    private function guardarAntecedentesViejos($consultaId, $pacienteId, array $secciones)
+    {
+        $porParte = [];
+        $noGuardados = [];
+        $guardadas = [];
+        foreach (self::ANTECEDENTES_VIEJOS as $seccion => $parte) {
+            if (!isset($secciones[$seccion]) || !is_array($secciones[$seccion])) {
+                continue;
+            }
+            $tabla = self::FORMULARIOS[$seccion]['tabla'];
+            $r = AntecedentesReglas::filtrarPorTope(
+                $parte,
+                AntecedentesReglas::convertirFormatoViejo($parte, $secciones[$seccion]),
+                ColumnasLegacy::topes($tabla)
+            );
+            $noGuardados = array_merge($noGuardados, $r['no_guardados']);
+            if (count($r['columnas']) > 0) {
+                $porParte[$parte] = $r['columnas'];
+                $guardadas[] = $seccion;
+            }
+        }
+        if (count($porParte) > 0 && $this->antecedentes->escribirColumnas($consultaId, $pacienteId, $porParte) === null) {
+            return null;
+        }
+        return ['guardadas' => $guardadas, 'no_guardados' => $noGuardados];
     }
 
     /** Todas las secciones de texto con contenido, en el formato de la app. */

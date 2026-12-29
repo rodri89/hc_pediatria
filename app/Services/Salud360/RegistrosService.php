@@ -29,12 +29,12 @@ class RegistrosService
     /** Fecha con la que la web marca "sin fecha" en estas tablas. */
     const SIN_FECHA = '1900-01-01';
 
-    /** @var SeccionesService para asegurar la ficha de la que cuelgan las internaciones */
-    private $secciones;
+    /** @var AntecedentesService el ítem de personales del que cuelgan las internaciones (spec 011) */
+    private $antecedentes;
 
-    public function __construct(SeccionesService $secciones)
+    public function __construct(AntecedentesService $antecedentes)
     {
-        $this->secciones = $secciones;
+        $this->antecedentes = $antecedentes;
     }
 
     /**
@@ -90,14 +90,14 @@ class RegistrosService
                 'motivo' => 'motivo', 'lugar' => 'lugar', 'duracion' => 'duracion',
                 'indicacion_alta' => 'indicacion_alta',
             ],
-            // En pediatría la internación cuelga por clave foránea de la ficha de antecedentes
-            // personales de la consulta, que es desde donde se la carga en la web.
+            // En pediatría la internación cuelga por clave foránea del ítem de antecedentes personales de la
+            // consulta, que es desde donde se la carga en la web, y se numera dentro de ese ítem (spec 011).
             'cuelga_de' => ['seccion' => 'antecedentes_personales', 'columna' => 'antecedentes_personales_id'],
         ],
     ];
 
     /** Todas las listas que la app puede mostrar en esta consulta. */
-    public function leer($consultaId, $pacienteId)
+    public function leer($consultaId, $pacienteId, $conItem = false)
     {
         $out = [];
         foreach (self::TIPOS as $tipo => $def) {
@@ -111,6 +111,10 @@ class RegistrosService
                     $campos[$campo] = (string) $fila->$columna;
                 }
                 $item = ['id' => (string) $fila->id, 'tipo' => $tipo, 'campos' => $campos];
+                // Spec 011 (RF-35): con el servidor actualizado, cada internación dice de qué ítem de personales cuelga.
+                if ($conItem && isset($def['cuelga_de'])) {
+                    $item['item_id'] = (string) $fila->{$def['cuelga_de']['columna']};
+                }
                 if ($def['fecha'] !== null) {
                     $fecha = (string) $fila->{$def['fecha']};
                     $item['fecha'] = ($fecha === '' || $fecha === self::SIN_FECHA) ? null : substr($fecha, 0, 10);
@@ -132,6 +136,7 @@ class RegistrosService
     {
         $ids = [];
         $desconocidos = [];
+        $noGuardados = [];
         foreach ($registros as $r) {
             if (!is_array($r) || !isset($r['tipo']) || !isset($r['ref'])) {
                 continue;
@@ -141,12 +146,26 @@ class RegistrosService
                 continue;
             }
             $id = $this->guardarUno(self::TIPOS[$r['tipo']], $consultaId, $pacienteId, $r);
-            if ($id !== null) {
+            if ($id === self::OCUPADO) {
+                return ['ocupado' => true];
+            }
+            if ($id === self::RECHAZADA) {
+                $noGuardados[] = (string) $r['ref'];
+            } elseif ($id !== null) {
                 $ids[(string) $r['ref']] = (string) $id;
             }
         }
-        return ['ids' => $ids, 'desconocidos' => array_values(array_unique($desconocidos))];
+        $out = ['ids' => $ids, 'desconocidos' => array_values(array_unique($desconocidos))];
+        // Spec 011: las internaciones con un `item_id` que no es de esta consulta; solo si hay alguna.
+        if (count($noGuardados) > 0) {
+            $out['no_guardados'] = $noGuardados;
+        }
+        return $out;
     }
+
+    /** Resultados especiales de [guardarUno]. */
+    const OCUPADO = 'ocupado';
+    const RECHAZADA = 'rechazada';
 
     private function guardarUno(array $def, $consultaId, $pacienteId, array $r)
     {
@@ -164,6 +183,11 @@ class RegistrosService
         }
 
         $campos = isset($r['campos']) && is_array($r['campos']) ? $r['campos'] : [];
+        // Spec 011 (§1.8): un texto de internación que no entra en su columna no se escribe ni se recorta; la fila entera
+        // queda sin guardar y se informa.
+        if (isset($def['cuelga_de']) && count(AntecedentesReglas::textosQueNoEntran($campos, ColumnasLegacy::topes($def['tabla']))) > 0) {
+            return self::RECHAZADA;
+        }
         $valores = ['updated_at' => $ahora];
         foreach ($def['campos'] as $campo => $columna) {
             if (array_key_exists($campo, $campos)) {
@@ -182,10 +206,34 @@ class RegistrosService
             DB::table($def['tabla'])->where('id', $fila->id)->update($valores);
             return $fila->id;
         }
-        return $this->insertar($def, $consultaId, $pacienteId, $valores, $ahora);
+        return $this->insertar($def, $consultaId, $pacienteId, $valores, $ahora, $r);
     }
 
-    private function insertar(array $def, $consultaId, $pacienteId, array $valores, $ahora)
+    /**
+     * El ítem de personales del que cuelga una internación nueva, ya marcado «Internaciones: Sí» y con número (como
+     * `guardarInternaciones` de la web; RF-36, RF-37).
+     *
+     * - Con `item_id` (la app nueva): ese ítem, solo si es de esta consulta y este paciente; si no, RECHAZADA.
+     * - Sin `item_id` (la app instalada): el ítem de esta consulta; si no tiene, se crea con número, nunca en 0.
+     *
+     * @return int|string el id del ítem, OCUPADO o RECHAZADA
+     */
+    private function itemDeInternacion($consultaId, $pacienteId, $itemId)
+    {
+        if ($itemId !== null && $itemId !== '') {
+            $item = DB::table('antecedentes_personales')->where('id', (int) $itemId)->first();
+            if (!AntecedentesReglas::itemSirveParaInternacion($item, $consultaId, $pacienteId)) {
+                return self::RECHAZADA;
+            }
+            return $this->antecedentes->marcarInternaciones($item->id, $pacienteId) ? (int) $item->id : self::OCUPADO;
+        }
+        $r = $this->antecedentes->escribirColumnas($consultaId, $pacienteId, [
+            'personales' => ['internaciones' => AntecedentesReglas::SI],
+        ]);
+        return $r === null ? self::OCUPADO : (int) $r['personales']['id'];
+    }
+
+    private function insertar(array $def, $consultaId, $pacienteId, array $valores, $ahora, array $r)
     {
         $omitir = array_merge(['numero'], $def['fecha'] === null ? [] : [$def['fecha']]);
         if (isset($def['cuelga_de'])) {
@@ -197,14 +245,18 @@ class RegistrosService
         $valores = $valores + ColumnasLegacy::vacias($def['tabla'], [], $omitir);
 
         if (isset($def['cuelga_de'])) {
-            $padre = $this->secciones->asegurarFila($def['cuelga_de']['seccion'], $consultaId, $pacienteId);
-            if ($padre === null) {
-                return null;
+            $padre = $this->itemDeInternacion($consultaId, $pacienteId, isset($r['item_id']) ? $r['item_id'] : null);
+            if ($padre === self::OCUPADO || $padre === self::RECHAZADA) {
+                return $padre;
             }
-            $valores[$def['cuelga_de']['columna']] = (int) $padre;
+            $valores[$def['cuelga_de']['columna']] = $padre;
+            $valores['numero'] = AntecedentesReglas::numeroDeInternacion(
+                DB::table($def['tabla'])->where($def['cuelga_de']['columna'], $padre)->get(['activo'])->all()
+            );
+        } else {
+            $valores['numero'] = $this->proximoNumero($def['tabla'], $pacienteId);
         }
         $valores['paciente_id'] = (int) $pacienteId;
-        $valores['numero'] = $this->proximoNumero($def['tabla'], $pacienteId);
         $valores['activo'] = $def['por_confirmar'] ? SeccionesService::SIN_CARGAR : 1;
         $valores['created_at'] = $ahora;
         if ($def['con_consulta']) {

@@ -50,13 +50,33 @@ class ColumnasLegacy
         return $out;
     }
 
+    /**
+     * Tope en caracteres de cada columna de texto de la tabla (spec 011, §1.8 del plan): en `varchar` el largo, en los
+     * `*text` los bytes / 4 (utf8mb4). Se lee de la base y no se escribe a mano: el plan suponía `varchar(191)` y en
+     * la copia local y en producción son `text`.
+     *
+     * @return array columna => tope en caracteres
+     */
+    public static function topes($tabla)
+    {
+        $out = [];
+        foreach (self::columnas($tabla) as $c) {
+            $tope = AntecedentesReglas::topeEnCaracteres($c['tipo'], $c['largo'], $c['octetos']);
+            if ($tope !== null) {
+                $out[$c['nombre']] = $tope;
+            }
+        }
+        return $out;
+    }
+
     private static function columnas($tabla)
     {
         if (isset(self::$cache[$tabla])) {
             return self::$cache[$tabla];
         }
         $filas = DB::select(
-            'select column_name, data_type, is_nullable, column_default
+            'select column_name, data_type, is_nullable, column_default,
+                    character_maximum_length, character_octet_length
                from information_schema.columns
               where table_schema = database() and table_name = ?',
             [$tabla]
@@ -68,6 +88,8 @@ class ColumnasLegacy
                 'tipo' => strtolower(self::dato($f, 'data_type')),
                 'nulo' => strtoupper(self::dato($f, 'is_nullable')) === 'YES',
                 'por_defecto' => self::dato($f, 'column_default'),
+                'largo' => self::dato($f, 'character_maximum_length'),
+                'octetos' => self::dato($f, 'character_octet_length'),
             ];
         }
         self::$cache[$tabla] = $out;

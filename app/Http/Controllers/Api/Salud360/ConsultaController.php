@@ -2,8 +2,11 @@
 
 namespace App\Http\Controllers\Api\Salud360;
 
+use App\Services\Salud360\AntecedentesReglas;
+use App\Services\Salud360\AntecedentesService;
 use App\Services\Salud360\RegistrosService;
 use App\Services\Salud360\SeccionesService;
+use App\Services\Salud360\VersionAntecedentes;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -25,10 +28,14 @@ class ConsultaController extends Salud360Controller
     /** @var RegistrosService */
     private $registros;
 
-    public function __construct(SeccionesService $secciones, RegistrosService $registros)
+    /** @var AntecedentesService */
+    private $antecedentes;
+
+    public function __construct(SeccionesService $secciones, RegistrosService $registros, AntecedentesService $antecedentes)
     {
         $this->secciones = $secciones;
         $this->registros = $registros;
+        $this->antecedentes = $antecedentes;
     }
 
     /** GET consultas?paciente_id=&limite= */
@@ -124,12 +131,21 @@ class ConsultaController extends Salud360Controller
         if ($consulta instanceof JsonResponse) {
             return $consulta;
         }
-        return $this->ok([
+        // Spec 011: el bloque `antecedentes`, la marca de versión y el ítem de cada internación salen solo con la marca
+        // subida (`VersionAntecedentes`). Sin ella la respuesta es exactamente la de siempre, para la app instalada.
+        $version = $this->versionAntecedentes();
+        $conVersion = $version !== null;
+        $respuesta = [
             'consulta' => $this->formatearConsulta($consulta, $this->nombreMedico($consulta->medico_id)),
             'secciones' => $this->secciones->leer($consulta->id, $consulta->paciente_id),
             'examen_fisico' => $this->secciones->leerExamen($consulta->id, $consulta->paciente_id),
-            'registros' => $this->registros->leer($consulta->id, $consulta->paciente_id),
-        ]);
+            'registros' => $this->registros->leer($consulta->id, $consulta->paciente_id, $conVersion),
+        ];
+        if ($conVersion) {
+            $respuesta['version_antecedentes'] = $version;
+            $respuesta['antecedentes'] = $this->antecedentes->leer($consulta, $version);
+        }
+        return $this->ok($respuesta);
     }
 
     /** PUT consultas/{id}/registros  { registros: [ {ref, tipo, [id], [fecha], campos, [borrado]} ] } */
@@ -145,12 +161,20 @@ class ConsultaController extends Salud360Controller
             return $this->error('Falta el cuerpo con los registros.', 422, 'datos');
         }
         $r = $this->registros->guardar($consulta->id, $consulta->paciente_id, $registros);
+        if (!empty($r['ocupado'])) {
+            return $this->error('Otro envío está guardando los antecedentes de este paciente. Se reintenta solo.', 503, 'antecedentes_ocupados');
+        }
         $this->marcarActualizada($consulta->id);
-        return $this->ok([
+        $respuesta = [
             'ids' => $r['ids'],
             'desconocidos' => $r['desconocidos'],
             'updated_at' => (string) Carbon::now(),
-        ]);
+        ];
+        // Spec 011: las filas que no se guardaron (internación con un ítem de otra consulta o un texto que no entra).
+        if (isset($r['no_guardados'])) {
+            $respuesta['no_guardados'] = $r['no_guardados'];
+        }
+        return $this->ok($respuesta);
     }
 
     /** PUT consultas/{id}/secciones  { secciones: { "<id>": {"texto": "..."} } } */
@@ -166,12 +190,58 @@ class ConsultaController extends Salud360Controller
             return $this->error('Falta el cuerpo con las secciones.', 422, 'datos');
         }
         $r = $this->secciones->guardar($consulta->id, $consulta->paciente_id, $secciones);
+        if (!empty($r['ocupado'])) {
+            return $this->error('Otro envío está guardando los antecedentes de este paciente. Se reintenta solo.', 503, 'antecedentes_ocupados');
+        }
         $this->marcarActualizada($consulta->id);
-        return $this->ok([
+        $respuesta = [
             'guardadas' => $r['guardadas'],
             'desconocidas' => $r['desconocidas'],
             'updated_at' => (string) Carbon::now(),
-        ]);
+        ];
+        // Spec 011: los textos de antecedentes que no entran en su columna; solo si hay (la respuesta de siempre no cambia).
+        if (isset($r['no_guardados'])) {
+            $respuesta['no_guardados'] = $r['no_guardados'];
+        }
+        // Spec 011 (RF-55): la app también averigua la versión del servidor al guardar secciones.
+        $version = $this->versionAntecedentes();
+        if ($version !== null) {
+            $respuesta['version_antecedentes'] = $version;
+        }
+        return $this->ok($respuesta);
+    }
+
+    /**
+     * PUT consultas/{id}/antecedentes  { personales: {ref, campos}, familiares: {campos, nota} }  (spec 011, formato nuevo)
+     *
+     * Solo con la marca de versión subida (`VersionAntecedentes`, el último archivo que se sube): sin ella responde
+     * `503 antecedentes_no_disponibles` sin escribir nada, y la app trata al servidor como viejo. Escribe también en una
+     * consulta propia ya cerrada: los antecedentes pueden llegar después del cierre (RF-46).
+     */
+    public function guardarAntecedentes(Request $request, $id)
+    {
+        $version = $this->versionAntecedentes();
+        if ($version === null) {
+            return $this->error('Este servidor todavía no recibe antecedentes con el formato nuevo.', 503, 'antecedentes_no_disponibles');
+        }
+        $medico = $this->medico($request);
+        $consulta = $this->consultaPropia($medico, $id);
+        if ($consulta instanceof JsonResponse) {
+            return $consulta;
+        }
+        // El cuerpo crudo y no `$request->json()`: los middleware globales `TrimStrings` y `ConvertEmptyStringsToNull`
+        // recortarían la nota y convertirían el vaciado explícito ("") en null.
+        $cuerpo = json_decode((string) $request->getContent(), true);
+        $motivo = AntecedentesReglas::validar($cuerpo);
+        if ($motivo !== null) {
+            return $this->error($motivo, 422, 'datos');
+        }
+        $r = $this->antecedentes->guardar($consulta, $cuerpo);
+        if ($r === null) {
+            return $this->error('Otro envío está guardando los antecedentes de este paciente. Se reintenta solo.', 503, 'antecedentes_ocupados');
+        }
+        $this->marcarActualizada($consulta->id);
+        return $this->ok(['version_antecedentes' => $version] + $r);
     }
 
     /** PUT consultas/{id}/examen */
@@ -277,6 +347,26 @@ class ConsultaController extends Salud360Controller
             return $this->error('Esa consulta la cargó otro médico.', 403, 'consulta_ajena');
         }
         return $consulta;
+    }
+
+    /**
+     * La versión de antecedentes que informa la API (spec 011, §1.4 del plan), o null si el servidor todavía es «viejo»:
+     * falta la marca (`VersionAntecedentes.php`, el último archivo que se sube) o alguna pieza de las que depende,
+     * incluida la ruta nueva.
+     */
+    private function versionAntecedentes()
+    {
+        if (!class_exists(VersionAntecedentes::class)) {
+            return null;
+        }
+        return VersionAntecedentes::disponible(function () {
+            foreach (app('router')->getRoutes() as $ruta) {
+                if ($ruta->uri() === 'api/salud360/consultas/{id}/antecedentes' && in_array('PUT', $ruta->methods(), true)) {
+                    return true;
+                }
+            }
+            return false;
+        });
     }
 
     private function atiende($medicoUserId, $pacienteId)

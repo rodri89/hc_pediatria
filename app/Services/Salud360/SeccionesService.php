@@ -681,6 +681,35 @@ class SeccionesService
         return $out;
     }
 
+    /**
+     * Spec 012 de Salud 360: el bloque `desarrollo_paciente` de `GET consultas/{id}`, el desarrollo madurativo de todo el
+     * paciente como lo junta la web (valores por hito de la consulta más reciente y el tramo de cada consulta; reglas en
+     * [DesarrolloReglas]). Una sola consulta a la base para todas las filas del paciente, sin importar cuántas consultas
+     * tenga: las activas de `desarrollo_madurativo_pacientes` con su consulta (LEFT JOIN, para saber si existe, es del mismo
+     * paciente, su `activo` y su fecha) y el `mes` del catálogo. Solo lee.
+     */
+    public function leerDesarrolloPaciente($pacienteId)
+    {
+        $filas = DB::table('desarrollo_madurativo_pacientes as f')
+            ->leftJoin('consultas as c', function ($j) {
+                $j->on('c.id', '=', 'f.consulta_id')->on('c.paciente_id', '=', 'f.paciente_id');
+            })
+            ->leftJoin('desarrollo_madurativos as d', 'd.id', '=', 'f.desarrollo_madurativo_id')
+            ->where('f.paciente_id', (int) $pacienteId)
+            ->where('f.activo', 1)
+            ->orderBy('f.id')
+            ->get([
+                'f.id', 'f.desarrollo_madurativo_id as hito', 'f.checked', 'f.activo', 'f.consulta_id',
+                'c.id as consulta_encontrada', 'c.activo as consulta_activo', 'c.created_at as consulta_fecha', 'd.mes',
+            ]);
+        $filas = $filas->map(function ($f) {
+            $f = (array) $f;
+            $f['consulta_existe'] = $f['consulta_encontrada'] !== null;
+            return $f;
+        })->all();
+        return DesarrolloReglas::bloque($filas, $this->idHitoObservacion());
+    }
+
     public function guardarDesarrollo($consultaId, $pacienteId, array $campos)
     {
         $idObservacion = $this->idHitoObservacion();

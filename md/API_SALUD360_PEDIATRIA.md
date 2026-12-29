@@ -210,6 +210,8 @@ Tres cosas para entenderlas:
 con un campo `dm_<id>` por hito (`1` logrado / `0` no logrado), donde `<id>` es el mismo
 `desarrollo_madurativos.id` de la web, más un campo `observacion`. La observación viaja del otro lado
 como un hito más, el único de tipo `Observacion`, con `checked = 2` y el texto en su columna.
+La sección `desarrollo` trae solo lo de esa consulta; lo de todo el paciente, como lo junta la web, viene
+aparte en el bloque `desarrollo_paciente` (ver «Desarrollo madurativo del paciente»).
 
 **Listas** (`RegistrosService`): las secciones con varias filas. En la app son `registro_clinico`, con
 id propio; acá cada una tiene su tabla.
@@ -419,6 +421,60 @@ de numeración). Las de numeración solo vuelven un valor si nadie lo cambió de
 
 En la base descartable (`hc_pediatrica_t011`) se prueban con `DB_DATABASE=hc_pediatrica_t011` en la línea de comandos
 (`database/salud360_t011/probar_t8.php`); nunca contra la base real de la copia local.
+
+## Desarrollo madurativo del paciente (spec 012)
+
+La web muestra en cada consulta los hitos del tramo de **todas** las consultas del paciente (gana la última cargada); la
+sección `desarrollo` de `GET consultas/{id}` trae solo los de esa consulta, así que la app veía menos. `GET
+consultas/{id}` suma el bloque `desarrollo_paciente`, el mismo para cualquier consulta del paciente (incluye la pedida):
+
+```
+"desarrollo_paciente": {
+  "version": 1,
+  "valores": { "dm_93": {"valor": "1", "consulta_id": "88", "fecha": "2026-03-20"} },
+  "tramos":  { "88": 9, "90": 12 }
+}
+```
+
+- `valores`: por hito, el valor (`"1"` logrado, `"0"` no logrado) de la consulta **más reciente** que lo tiene: por día
+  de la consulta (`created_at`) y, a igual día, la de id mayor. Un «no logrado» más reciente tapa a un logrado más viejo.
+- `tramos`: por consulta con hitos, el `mes` del catálogo (`desarrollo_madurativos.mes`: 0, 1, 2, 3, 4, 5, 6, 7, 9, 12, 15,
+  18 o 24) del hito de su fila de menor id, contando los «no logrado», como `getDesarrolloMadurativoEdadConsulta` de la
+  web. La app abre la tabla en ese tramo.
+- Cuentan las filas activas con `checked` 0 o 1 de consultas que existen, son del paciente y no están dadas de baja
+  (abiertas o cerradas, de cualquier médico). No cuentan la observación, `checked` 2, `consulta_id = 0` ni las filas de
+  consultas inexistentes o dadas de baja.
+- `valores` y `tramos` son **objetos** aunque estén vacíos (`{}`): paciente sin hitos =
+  `{"version":1,"valores":{},"tramos":{}}`. La edad no se repite: `consulta.edad_meses` ya la trae.
+- Solo lectura, con una sola consulta a la base para todas las filas del paciente (más la del id de la observación, que
+  queda en memoria). Si esa lectura falla, la consulta se devuelve igual **sin** el bloque (y queda en el log
+  `salud360: no se pudo leer el desarrollo madurativo del paciente`). No depende de la marca de la spec 011. La app
+  instalada ignora la clave nueva. Lo demás de la respuesta no cambia.
+
+Código: `app/Services/Salud360/DesarrolloReglas.php` (nuevo; reglas puras, `tests/Unit/DesarrolloReglasTest.php`),
+`SeccionesService::leerDesarrolloPaciente` y `ConsultaController::show`. Pruebas por HTTP contra la base descartable:
+`database/salud360_t011/catalogo_t012.sh` (copia solo el catálogo), `cargar_t012.sql` (datos inventados, con el
+resultado esperado en su encabezado) y `probar_t012.php` (también compara la respuesta con la de antes del cambio).
+
+### Despliegue y cómo verificar en producción (solo lectura)
+
+Se despliega con el push de `main` (GitHub Actions copia los archivos con rsync y limpia las cachés). **Nada por FTP**:
+lo que no está en git lo pisa el deploy siguiente. Va **antes** que la versión de la app que lo usa (la app sin el
+bloque sigue como hoy). Los tres archivos: `DesarrolloReglas.php` (nuevo), `SeccionesService.php` y
+`ConsultaController.php`.
+
+1. Sin credenciales, la API sigue en pie: `curl -s https://pediatria.hclinicadigital.com/api/salud360/consultas/1`
+   tiene que dar `{"ok":false,...,"codigo":"sin_token"}` (401), no un 500. Ojo: un 401 no prueba que el código nuevo
+   esté (el rechazo por token ocurre antes).
+2. Por SSH (solo lectura): `php -l` de los tres archivos y
+   `php -r 'require "vendor/autoload.php"; var_dump(class_exists("App\\Services\\Salud360\\DesarrolloReglas"));'`
+   (desde la carpeta de Laravel) → `bool(true)`. No arranca Laravel ni toca la base.
+3. Con el token de una sesión de la app de un médico de prueba: `GET /api/salud360/consultas/<id de una consulta de un
+   paciente suyo>` trae `desarrollo_paciente` con `version: 1`; si el paciente tiene hitos en la web, sus `valores`
+   coinciden con lo que la web muestra tildado en el tramo de esa consulta. Es una lectura: lo único que escribe la API
+   es la caché de la sesión en `salud360_token_cache`, como en cualquier pedido.
+4. Si la consulta responde sin el bloque, buscar en `storage/logs/laravel.log` el renglón
+   `salud360: no se pudo leer el desarrollo madurativo del paciente`.
 
 ## Configuración
 

@@ -12,6 +12,7 @@ use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Consultas (evoluciones) de pediatría desde la app.
@@ -152,6 +153,13 @@ class ConsultaController extends Salud360Controller
         if ($conVersion) {
             $respuesta['version_antecedentes'] = $version;
             $respuesta['antecedentes'] = $this->antecedentes->leer($consulta, $version);
+        }
+        // Spec 012: el desarrollo madurativo de todo el paciente, como lo junta la web. Solo se suma; no depende de la marca
+        // de la 011. Si su lectura falla, la consulta se devuelve igual sin el bloque (la app sigue como antes, RF-21).
+        try {
+            $respuesta['desarrollo_paciente'] = $this->secciones->leerDesarrolloPaciente($consulta->paciente_id);
+        } catch (\Throwable $e) {
+            Log::warning('salud360: no se pudo leer el desarrollo madurativo del paciente: ' . $e->getMessage());
         }
         return $this->ok($respuesta);
     }

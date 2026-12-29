@@ -1,5 +1,7 @@
 #!/bin/sh
 # Borra los datos de prueba de la spec 011 de la base descartable `hc_pediatrica_t011` (el nombre está fijo).
+# También los de la spec 012 (`cargar_t012.sql`: `desarrollo_madurativo_pacientes`, también la fila con `consulta_id = 0`,
+# que cae por `paciente_id`). El catálogo `desarrollo_madurativos` (de `catalogo_t012.sh`) no se borra: no es de pacientes.
 #
 # Además de `limpiar.sql` (las tablas que carga `cargar.sql` y `cargar_http.sql`), borra de CUALQUIER tabla de la base
 # descartable las filas con `consulta_id` o `paciente_id` en el rango de prueba (900000 a 900999): la API escribe en

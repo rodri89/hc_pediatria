@@ -43,8 +43,8 @@ jobs:
       SSH_HOST: ${{ secrets.SSH_HOST }}
       SSH_PORT: ${{ secrets.SSH_PORT }}
       SSH_USER: ${{ secrets.SSH_USER }}
-      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}   # carpeta de Laravel (HCDPediatria)
-      PUBLIC_PATH: ${{ secrets.PUBLIC_PATH }}   # raíz web (public_html): ahí va el contenido de public/
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}   # carpeta de Laravel: .../pediatria/HCDPediatria
+      PUBLIC_PATH: ${{ secrets.PUBLIC_PATH }}   # raíz web: .../pediatria/public (donde va index.php)
       # PHP de línea de comandos en el servidor; en Hostinger el `php` por defecto puede no ser 7.4.
       PHP_BIN: ${{ secrets.PHP_BIN || 'php' }}
       SITE_URL: ${{ secrets.SITE_URL || 'https://pediatria.hclinicadigital.com' }}
@@ -84,11 +84,10 @@ jobs:
           ssh prod "test -f '$DEPLOY_PATH/artisan'" || { echo "::error::DEPLOY_PATH no apunta a la carpeta de Laravel"; exit 1; }
           ssh prod "test -f '$PUBLIC_PATH/index.php'" || { echo "::error::PUBLIC_PATH no apunta a la raíz web (public_html)"; exit 1; }
 
-      # En producción la raíz web es public_html (separada de HCDPediatria): el código va a DEPLOY_PATH y el
-      # contenido de public/ a PUBLIC_PATH. Sin --delete: en el servidor quedan .env, vendor, storage, las
-      # imágenes subidas y los otros sitios de public_html. Nunca se suben .env, dumps ni archivos internos.
-      # index.php NUNCA se sube: los de producción apuntan a ../HCDPediatria y los del repo no.
-      - name: Subir código a HCDPediatria (rsync)
+      # El código va a DEPLOY_PATH y el contenido de public/ a PUBLIC_PATH.
+      # Sin --delete: en el servidor quedan .env, vendor, storage, las imágenes subidas.
+      # Nunca se suben .env, dumps ni archivos internos.
+      - name: Subir código a pediatria/HCDPediatria (rsync)
         run: |
           # Los patrones que empiezan con / son relativos a la raíz (así /vendor/ no excluye public/vendor/).
           rsync -rlz --checksum --itemize-changes \
@@ -104,7 +103,7 @@ jobs:
             --exclude='/CLAUDE.md' --exclude='/readme.md' \
             ./ "prod:$DEPLOY_PATH/"
 
-      - name: Subir public/ a public_html (rsync)
+      - name: Subir public/ a pediatria/public (rsync)
         run: |
           rsync -rlz --checksum --itemize-changes \
             --exclude='/index.php' --exclude='.env' \

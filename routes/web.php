@@ -65,13 +65,14 @@ Route::group(['middleware' => ['usuarioAdmin']], function () {
 
 	Route::post('/vincular_secretaria_medico', 'AdminController@vincularSecretariaMedico')->name('vincularsecretariamedico');
 
-	Route::post('/update_exp_licencia', 'AdminController@updateExpLicencia')->name('updateexplicencia');
+	// Spec 008 de Salud 360 (RF-11): las cuatro rutas de licencia, solo con sesión de administrador.
+	Route::post('/update_exp_licencia', 'AdminController@updateExpLicencia')->name('updateexplicencia')->middleware(\App\Http\Middleware\SoloAdministrador::class);
 
-	Route::post('/update_aviso_licencia', 'AdminController@updateAvisoLicencia')->name('updateavisolicencia');
+	Route::post('/update_aviso_licencia', 'AdminController@updateAvisoLicencia')->name('updateavisolicencia')->middleware(\App\Http\Middleware\SoloAdministrador::class);
 
-	Route::post('/update_importe', 'AdminController@updateImporte')->name('updateimporte');
+	Route::post('/update_importe', 'AdminController@updateImporte')->name('updateimporte')->middleware(\App\Http\Middleware\SoloAdministrador::class);
 
-	Route::post('/update_activo', 'AdminController@updateActivo')->name('updateactivo');
+	Route::post('/update_activo', 'AdminController@updateActivo')->name('updateactivo')->middleware(\App\Http\Middleware\SoloAdministrador::class);
 	
  });
 

@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Foundation\Auth\ResetsPasswords;
+use Illuminate\Support\Facades\Auth;
+use App\Services\Licencia\LicenciaDelMedico;
 
 class ResetPasswordController extends Controller
 {
@@ -32,6 +34,19 @@ class ResetPasswordController extends Controller
      *
      * @return void
      */
+    /**
+     * Spec 008 de Salud 360 (RF-5): después de cambiar la contraseña la sesión queda iniciada; un médico con la licencia
+     * vencida no la conserva.
+     */
+    public function redirectPath()
+    {
+        $user = Auth::user();
+        if ($user !== null && $user->usuario_tipo == 2) {
+            return LicenciaDelMedico::destinoAlIngresar(request(), $user);
+        }
+        return $this->redirectTo;
+    }
+
     public function __construct()
     {
         $this->middleware('guest');

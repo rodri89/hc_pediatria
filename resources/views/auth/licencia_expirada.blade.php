@@ -30,12 +30,10 @@
   <script src="{{asset('js/jquery.min.js')}}"> </script>
   
   <!-- Para que funcione ajax fin-->
-    @include('modal.modal_licencia')
 </head>
 
 <body id="page-top">
 
-  <input hidden id="medico_id" name="medico_id" value="{{ Auth::user()->id }}"/>  
   <input hidden id="paciente_seleccionado_id" name="paciente_seleccionado_id" value="0"/>  
   <!-- Page Wrapper -->
   <div id="wrapper">
@@ -77,34 +75,9 @@
     
             <div class="topbar-divider d-none d-sm-block"></div>
 
-            <!-- Nav Item - User Information -->
-            <li class="nav-item dropdown no-arrow">
-              <a class="nav-link dropdown-toggle" href="#" id="userDropdown" role="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
-                
-                <span class="mr-2 d-none d-lg-inline text-gray-600 small">{{ Auth::user()->name }} </span>
-                <img class="img-profile rounded-circle" src="/img/medicos/{{ Auth::user()->foto }}">
-              </a>
-              <!-- Dropdown - User Information -->
-              <div class="dropdown-menu dropdown-menu-right shadow animated--grow-in" aria-labelledby="userDropdown">
-              <!--  <a class="dropdown-item" href="#">
-                  <i class="fas fa-user fa-sm fa-fw mr-2 text-gray-400"></i>
-                  Perfil
-                </a>
-                <a class="dropdown-item" href="#">
-                  <i class="fas fa-cogs fa-sm fa-fw mr-2 text-gray-400"></i>
-                  Configuración
-                </a> 
-                <div class="dropdown-divider"></div> -->
-                <a onclick="mostrarLicenciaExpira()" type="button" class="dropdown-item">
-                  <i class="fas fa-file-signature fa-sm fa-fw mr-2 text-gray-400"></i>
-                  Licencia
-                </a>
-                
-                <a class="dropdown-item" href="#" data-toggle="modal" data-target="#logoutModal">
-                  <i class="fas fa-sign-out-alt fa-sm fa-fw mr-2 text-gray-400"></i>
-                  Cerrar Sesión
-                </a>
-              </div>
+            <!-- Spec 008 de Salud 360 (RF-7): la página se ve sin sesión (la sesión ya se cerró); solo el acceso al ingreso. -->
+            <li class="nav-item">
+              <a class="nav-link text-gray-600" href="{{ url('/login') }}">Iniciar sesión</a>
             </li>
 
           </ul>
@@ -117,6 +90,7 @@
           
           <h4>Pongase en contacto con el administrador para renovar su licencia.</h4>
           <h4>Muchas Gracias</h4>
+          <a class="btn btn-primary mt-3" href="{{ url('/login') }}">Iniciar sesión</a>
         </div>
         <!-- /.container-fluid -->
 
@@ -143,32 +117,6 @@
   <a class="scroll-to-top rounded" href="#page-top">
     <i class="fas fa-angle-up"></i>
   </a>
-
-  <!-- Logout Modal-->
-  <div class="modal fade" id="logoutModal" tabindex="-1" role="dialog" aria-labelledby="exampleModalLabel" aria-hidden="true">
-    <div class="modal-dialog" role="document">
-      <div class="modal-content">
-        <div class="modal-header">
-          <h5 class="modal-title" id="exampleModalLabel">Esta Seguro?</h5>
-          <button class="close" type="button" data-dismiss="modal" aria-label="Close">
-            <span aria-hidden="true">×</span>
-          </button>
-        </div>
-        <div class="modal-body">Click en "Cerrar Sesión" para dejar el sitio.</div>
-        <div class="modal-footer">
-          <button class="btn btn-secondary" type="button" data-dismiss="modal">Cancelar</button>
-            <a class="btn btn-primary" type="button" href="{{ route('logout') }}"
-                                       onclick="event.preventDefault();
-                                                     document.getElementById('logout-form').submit();">
-                                        {{ __('Cerrar Sesión') }}
-            </a>
-             <form id="logout-form" action="{{ route('logout') }}" method="POST" style="display: none;">
-                @csrf
-            </form>
-        </div>
-      </div>
-    </div>
-  </div>
 
   <!-- Bootstrap core JavaScript-->
   <script src="vendor/jquery/jquery.min.js"></script>

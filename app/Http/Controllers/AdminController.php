@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Licencia\LicenciaWebReglas;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use App\User;
@@ -59,6 +60,10 @@ class AdminController extends Controller
         $nuevaFecha = $request->nuevaFecha;
         $medicoLicencia = MedicoLicencia::find($id);
         $medicoLicencia->fecha_expiracion_licencia = $nuevaFecha;
+        // Spec 008 de Salud 360 (RF-17): renovar a una fecha posterior a hoy deja la licencia activa en el mismo guardado.
+        if (LicenciaWebReglas::esPosteriorAHoy($nuevaFecha, LicenciaWebReglas::hoyEnArgentina())) {
+            $medicoLicencia->activo = 1;
+        }
         $medicoLicencia->save();
 
         return response()->json(array('response'=>1));        

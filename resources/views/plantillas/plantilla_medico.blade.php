@@ -24,6 +24,26 @@
   {{ Html::style('css/rodri_style6.css') }}
   <link rel="stylesheet" media="(max-width: 360px)" href="css/rodri_style6.css">
 
+  <!-- Spec 008 de Salud 360 (RF-3): cualquier pedido en segundo plano con 403 licencia_vencida lleva a «licencia expirada» y
+       un 401 (sesión cerrada en otra pestaña), al ingreso. Va sobre XMLHttpRequest y antes de cualquier jQuery: esta
+       plantilla carga varias copias de jQuery y un ajaxError solo vería los pedidos de una. -->
+  <script>
+    (function () {
+      if (window.__licenciaVigilada) return;
+      window.__licenciaVigilada = true;
+      var abrir = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function () {
+        this.addEventListener('load', function () {
+          if (this.status === 401) { window.location.href = '{{ url('/login') }}'; return; }
+          if (this.status !== 403) return;
+          var codigo = null;
+          try { codigo = JSON.parse(this.responseText).codigo; } catch (e) {}
+          if (codigo === 'licencia_vencida') window.location.href = '{{ url('/licencia_expirada') }}';
+        });
+        return abrir.apply(this, arguments);
+      };
+    })();
+  </script>
   <!-- Para que funcione ajax-->
   <script src = "https://ajax.googleapis.com/ajax/libs/jquery/2.1.3/jquery.min.js"></script>
   <meta name="csrf-token" content="{{ csrf_token() }}">

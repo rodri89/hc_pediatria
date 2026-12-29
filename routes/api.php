@@ -28,6 +28,8 @@ Route::middleware('auth:api')->get('/user', function (Request $request) {
 Route::group(['prefix' => 'salud360', 'namespace' => 'Api\Salud360', 'middleware' => ['salud360']], function () {
     Route::get('auth/perfil', 'AuthController@perfil');
 
+    // La cartera del médico (la lista de pacientes de la app). Antes de `pacientes/{id}`.
+    Route::get('pacientes', 'PacienteController@index');
     // Pacientes: la app manda la ficha y acá se resuelve a qué paciente de pediatría corresponde.
     Route::post('pacientes/resolver', 'PacienteController@resolver');
     Route::get('pacientes/{id}', 'PacienteController@show');

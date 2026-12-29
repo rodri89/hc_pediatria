@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Salud360;
 
+use App\Services\Salud360\CarteraReglas;
 use App\Services\Salud360\PacienteVinculoService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -21,6 +22,40 @@ class PacienteController extends Salud360Controller
     public function __construct(PacienteVinculoService $vinculos)
     {
         $this->vinculos = $vinculos;
+    }
+
+    /**
+     * GET pacientes?desde=&limite= — la cartera del médico de la sesión, de a páginas de hasta 300, por apellido, nombre e
+     * id. Son los pacientes activos con una asignación activa en `medico_pacientes`; un paciente puede tener más de una fila
+     * activa con el mismo médico, por eso se filtra con un `IN` (cada paciente una sola vez, y el total cuenta bien). Cada
+     * ficha tiene la misma forma que en `show` y `resolver`. La app la vincula en el dispositivo (`HcCarteraPagina`).
+     */
+    public function index(Request $request)
+    {
+        $medico = $this->medico($request);
+        $pagina = CarteraReglas::pagina($request->query('desde'), $request->query('limite'));
+        $cartera = function () use ($medico) {
+            return DB::table('pacientes')
+                ->where('activo', 1)
+                ->whereIn('id', function ($q) use ($medico) {
+                    $q->select('paciente_id')->from('medico_pacientes')
+                        ->where('medico_user_id', $medico->id)
+                        ->where('activo', 1);
+                });
+        };
+        $total = $cartera()->count();
+        $filas = $cartera()
+            ->orderBy('apellido')->orderBy('nombre')->orderBy('id')
+            ->offset($pagina['desde'])->limit($pagina['limite'])
+            ->get();
+        return $this->ok([
+            'pacientes' => $filas->map(function ($p) {
+                return $this->formatearPaciente($p);
+            })->values()->all(),
+            'total' => $total,
+            'desde' => $pagina['desde'],
+            'hay_mas' => CarteraReglas::hayMas($pagina['desde'], $filas->count(), $total),
+        ]);
     }
 
     /** POST pacientes/resolver */
